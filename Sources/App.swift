@@ -212,7 +212,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             settingsWindow = w
         }
         if let w = settingsWindow, !w.isVisible, let f = activeScreen()?.visibleFrame {
-            w.setContentSize(NSSize(width: 640, height: 600))
+            w.setContentSize(NSSize(width: 720, height: 600))
             w.setFrameOrigin(NSPoint(x: f.midX - w.frame.width / 2, y: f.midY - w.frame.height / 2))
         }
         NSApp.activate(ignoringOtherApps: true)

@@ -36,12 +36,13 @@ struct SettingsView: View {
             breaks.tabItem { Label("Breaks", systemImage: "eye") }
             smartPause.tabItem { Label("Smart Pause", systemImage: "pause.circle") }
             meetingAlerts.tabItem { Label("Meeting Alerts", systemImage: "calendar.badge.clock") }
+            JoinRulesTab(store: store).tabItem { Label("Join", systemImage: "video") }
             reminders.tabItem { Label("Reminders", systemImage: "figure.stand") }
             shortcuts.tabItem { Label("Shortcuts", systemImage: "keyboard") }
             devices.tabItem { Label("Devices", systemImage: "laptopcomputer.and.iphone") }
             general.tabItem { Label("General", systemImage: "gearshape") }
         }
-        .frame(width: 640, height: 600)
+        .frame(width: 720, height: 600)
     }
 
     // MARK: Breaks
@@ -185,7 +186,7 @@ struct SettingsView: View {
                     set: { store.s.alertsEnabled = $0; if $0 && !calendar.eventsAuthorized { calendar.requestEvents() } }))
                 if store.s.alertsEnabled && !calendar.eventsAuthorized { calendarWarning }
             } footer: {
-                Text("The alert covers the whole screen so you can't miss it, with a Join button when the event has a Zoom, Meet, Teams or similar link.")
+                Text("The alert covers the whole screen so you can't miss it, with a Join button when the event has a Zoom, Meet, Teams or similar link. Choose which app or browser opens each meeting in the Join tab.")
             }
             if store.s.alertsEnabled {
                 Section("When") {

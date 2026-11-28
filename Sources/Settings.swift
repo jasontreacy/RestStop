@@ -66,6 +66,10 @@ struct Settings: Codable, Equatable {
     var alertExcludedCalendars: [String] = []
     var showNextEventInMenu = true
 
+    // Join button: which app opens a meeting. Rules are checked top to bottom; first fit wins.
+    var joinRules: [JoinRule] = []
+    var meetingProviders: [MeetingProvider] = MeetingProvider.defaults
+
     // Paired devices
     var syncTimers = true
 
