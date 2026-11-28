@@ -151,46 +151,105 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         button.toolTip = engine.statusLine
     }
 
+    var menuJoinPlan: JoinPlan?
+
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
-        func add(_ title: String, _ action: Selector?, key: String = "", tag: Int = 0) -> NSMenuItem {
+        @discardableResult
+        func add(_ title: String, _ action: Selector?, icon: String? = nil, key: String = "", tag: Int = 0, on: Bool? = nil) -> NSMenuItem {
             let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
             item.target = self
             item.tag = tag
+            if let icon { item.image = NSImage(systemSymbolName: icon, accessibilityDescription: nil) }
+            if let on { item.state = on ? .on : .off }
             menu.addItem(item)
             return item
         }
-        _ = add(engine.statusLine, nil)
-        if store.s.alertsEnabled, store.s.showNextEventInMenu,
-           let e = CalendarService.shared.nextEvent(excluding: store.s.alertExcludedCalendars) {
-            let day = Calendar.current.isDateInToday(e.startDate) ? "" : "tomorrow "
-            _ = add("Next: \(e.title ?? "Event") at \(day)\(e.startDate.formatted(date: .omitted, time: .shortened))", nil)
-        }
+        func header(_ title: String) { menu.addItem(.sectionHeader(title: title)) }
+        let s = store.s
+
+        // Status: what RestStop is doing right now.
+        let status = NSMenuItem(title: engine.statusLine, action: nil, keyEquivalent: "")
+        status.attributedTitle = NSAttributedString(string: engine.statusLine, attributes: [
+            .font: NSFont.menuFont(ofSize: NSFont.systemFontSize + 1).withWeight(.semibold)])
+        status.image = NSImage(systemSymbolName: statusSymbol, accessibilityDescription: nil)
+        menu.addItem(status)
+
+        // Breaks
         menu.addItem(.separator())
+        header("Breaks")
         if engine.phase == .onBreak {
-            _ = add("End Break", #selector(skipBreak))
+            add("End Break", #selector(skipBreak), icon: "xmark.circle")
         } else {
-            _ = add("Take a Break Now", #selector(breakNow))
-            _ = add("Take a Long Break", #selector(longBreakNow))
-            _ = add("Skip the Next Break", #selector(skipBreak))
+            add("Take a Break Now", #selector(breakNow), icon: "eye")
+            add("Take a Long Break", #selector(longBreakNow), icon: "figure.walk")
+            add("Skip the Next Break", #selector(skipBreak), icon: "forward")
         }
-        menu.addItem(.separator())
         if engine.phase == .manualPause {
-            _ = add("Resume Breaks", #selector(resumeBreaks))
+            add("Resume Breaks", #selector(resumeBreaks), icon: "play")
         } else {
             let sub = NSMenu()
-            for (title, minutes) in [("For 30 minutes", 30), ("For 1 hour", 60), ("For 2 hours", 120), ("Until I resume", 0)] {
+            for (title, minutes) in [("For 30 Minutes", 30), ("For 1 Hour", 60), ("For 2 Hours", 120), ("Until I Resume", 0)] {
                 let item = NSMenuItem(title: title, action: #selector(pauseBreaks(_:)), keyEquivalent: "")
                 item.target = self
                 item.tag = minutes
                 sub.addItem(item)
             }
-            add("Pause Breaks", nil).submenu = sub
+            add("Pause Breaks", nil, icon: "pause").submenu = sub
         }
+
+        // Meetings: the next one, and Join if it has a link (opened by the user's Join rules).
+        menuJoinPlan = nil
+        if s.alertsEnabled {
+            menu.addItem(.separator())
+            header("Meetings")
+            let now = Date()
+            if let e = CalendarService.shared.events.first(where: {
+                $0.endDate > now && $0.startDate < now.addingTimeInterval(12 * 3600)
+                    && !s.alertExcludedCalendars.contains($0.calendar.calendarIdentifier)
+            }) {
+                let day = Calendar.current.isDateInToday(e.startDate) ? "" : "Tomorrow "
+                let when = e.startDate <= now ? "Now" : "\(day)\(e.startDate.formatted(date: .omitted, time: .shortened))"
+                if s.showNextEventInMenu { add("\(when): \(e.title ?? "Event")", nil, icon: "calendar") }
+                if let plan = AlertManager.plan(for: e, s) {
+                    menuJoinPlan = plan
+                    add("Join \(plan.provider.name) Meeting", #selector(joinNext), icon: "video", key: "j").toolTip = JoinLauncher.describe(plan)
+                }
+            } else {
+                add("No more meetings today", nil, icon: "calendar")
+            }
+        }
+
+        // Quick switches for the things people turn on and off most.
         menu.addItem(.separator())
-        _ = add("Settings…", #selector(openSettings), key: ",")
-        _ = add("Quit RestStop", #selector(quit), key: "q")
+        header("Reminders")
+        add("Meeting Alerts", #selector(toggleAlerts), on: s.alertsEnabled)
+        add("Blink Reminders", #selector(toggleBlink), on: s.blinkEnabled)
+        add("Posture Tips", #selector(togglePosture), on: s.postureEnabled)
+
+        menu.addItem(.separator())
+        add("Settings…", #selector(openSettings), icon: "gearshape", key: ",")
+        add("Quit RestStop", #selector(quit), icon: "power", key: "q")
     }
+
+    private var statusSymbol: String {
+        switch engine.phase {
+        case .working: return "timer"
+        case .onBreak: return "cup.and.saucer"
+        case .manualPause: return "pause.circle"
+        case .smartPause: return "video.circle"
+        case .away: return "moon"
+        case .offHours: return "clock"
+        }
+    }
+
+    @objc func joinNext() { if let plan = menuJoinPlan { JoinLauncher.open(plan) } }
+    @objc func toggleAlerts() {
+        store.s.alertsEnabled.toggle()
+        if store.s.alertsEnabled && !CalendarService.shared.eventsAuthorized { CalendarService.shared.requestEvents() }
+    }
+    @objc func toggleBlink() { store.s.blinkEnabled.toggle() }
+    @objc func togglePosture() { store.s.postureEnabled.toggle() }
 
     @objc func breakNow() { engine.startBreak(long: false, remote: false) }
     @objc func longBreakNow() { engine.startBreak(long: true, remote: false) }
@@ -250,5 +309,12 @@ enum SyncSelfTest {
             if now != last { last = now; print("[\(profile)] \(now)") }
         }
         RunLoop.main.run(until: Date().addingTimeInterval(13))
+    }
+}
+
+extension NSFont {
+    func withWeight(_ w: NSFont.Weight) -> NSFont {
+        let d = fontDescriptor.addingAttributes([.traits: [NSFontDescriptor.TraitKey.weight: w]])
+        return NSFont(descriptor: d, size: pointSize) ?? self
     }
 }
