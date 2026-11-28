@@ -7,10 +7,11 @@ on:
   workflow_dispatch:
 jobs:
   build:
-    runs-on: macos-15
+    runs-on: macos-26   # the app uses the macOS 26 SDK (Liquid Glass)
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+      - run: xcrun swiftc --version
       - name: Compile (Apple silicon and Intel)
         run: |
           mkdir -p build/obj
