@@ -240,13 +240,40 @@ struct SettingsView: View {
                 Toggle("Remind me to check my posture", isOn: $store.s.postureEnabled)
                 if store.s.postureEnabled {
                     Num(title: "Every", value: $store.s.postureMinutes, range: 1...240)
-                    TextField("Text", text: $store.s.postureText)
+                    Picker("Show", selection: $store.s.postureVaried) {
+                        Text("A different tip each time").tag(true)
+                        Text("The same message").tag(false)
+                    }
+                    if !store.s.postureVaried {
+                        TextField("Message", text: $store.s.postureText)
+                    }
+                }
+            }
+            if store.s.postureEnabled && store.s.postureVaried {
+                Section {
+                    ForEach(store.s.postureTips.indices, id: \.self) { i in
+                        HStack {
+                            TextField("Tip", text: Binding(
+                                get: { store.s.postureTips.indices.contains(i) ? store.s.postureTips[i] : "" },
+                                set: { if store.s.postureTips.indices.contains(i) { store.s.postureTips[i] = $0 } }))
+                                .labelsHidden()
+                            Button { store.s.postureTips.remove(at: i) } label: { Image(systemName: "minus.circle") }
+                                .buttonStyle(.borderless).help("Remove this tip")
+                        }
+                    }
+                    HStack {
+                        Button("Add a tip") { store.s.postureTips.append("") }
+                        Spacer()
+                        Button("Restore the built-in tips") { store.s.postureTips = Settings.defaultPostureTips }
+                    }
+                } header: { Text("Posture tips") } footer: {
+                    Text("RestStop cycles through these, one per reminder. Keep them short so they fit the pop-up.")
                 }
             }
             Section {
                 Num(title: "Stay on screen for", value: $store.s.reminderSeconds, range: 1...15, unit: "sec")
                 Toggle("Play a soft sound", isOn: $store.s.reminderSound)
-                Button("Show an example") { engine.showReminder?("figure.stand", store.s.postureText) }
+                Button("Show an example") { engine.showReminder?("figure.stand", engine.nextPostureTip()) }
             } footer: {
                 Text("These are small pop-ups at the top of the screen. They don't take over the screen or steal your typing, and they stay quiet during meetings.")
             }

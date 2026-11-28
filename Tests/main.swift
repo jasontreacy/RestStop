@@ -63,5 +63,16 @@ check(Settings.decode(partial)?.joinRules.first?.name == "Only a name", "a rule 
 let roundTrip = try! JSONEncoder().encode(Settings())
 check(Settings.decode(roundTrip) == Settings(), "settings survive save and load")
 
-print(failures == 0 ? "All Join rules checks passed" : "\(failures) check(s) failed")
+// Posture tips
+var ps = Settings()
+let tipsSeen = Set((0..<ps.postureTips.count).map { ps.postureMessage($0) })
+check(tipsSeen.count == ps.postureTips.count, "cycles through every posture tip")
+check(ps.postureMessage(1) != ps.postureMessage(2), "next posture tip differs")
+check(ps.postureMessage(-1) == ps.postureTips.last, "negative counts don't crash")
+ps.postureVaried = false
+check(ps.postureMessage(3) == ps.postureText, "single-message mode uses my text")
+ps.postureVaried = true; ps.postureTips = ["", "  "]
+check(ps.postureMessage(0) == ps.postureText, "blank tip list falls back to my text")
+
+print(failures == 0 ? "All logic checks passed" : "\(failures) check(s) failed")
 exit(failures == 0 ? 0 : 1)
