@@ -22,6 +22,7 @@ final class BreakEngine: ObservableObject {
     private var warningVisible = false
     private var blinkLeft: TimeInterval = 0
     private var postureLeft: TimeInterval = 0
+    private var postureCount = Int.random(in: 0..<100)   // start somewhere different each launch
     private var timer: Timer?
     var locked = false
 
@@ -134,8 +135,13 @@ final class BreakEngine: ObservableObject {
         }
         if s.postureEnabled {
             postureLeft -= dt
-            if postureLeft <= 0 { postureLeft = s.postureMinutes * 60; showReminder?("figure.stand", s.postureText) }
+            if postureLeft <= 0 { postureLeft = s.postureMinutes * 60; showReminder?("figure.stand", nextPostureTip()) }
         }
+    }
+
+    func nextPostureTip() -> String {
+        postureCount += 1
+        return s.postureMessage(postureCount)
     }
 
     // MARK: Actions (remote = came from a paired Mac, so don't send it back)

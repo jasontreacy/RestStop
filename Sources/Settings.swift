@@ -53,6 +53,8 @@ struct Settings: Codable, Equatable {
     var postureEnabled = false
     var postureMinutes: Double = 30
     var postureText = "Check your posture"
+    var postureVaried = true
+    var postureTips: [String] = Settings.defaultPostureTips
     var reminderSound = false
     var reminderSeconds: Double = 4
 
@@ -66,6 +68,10 @@ struct Settings: Codable, Equatable {
     var alertExcludedCalendars: [String] = []
     var showNextEventInMenu = true
 
+    // Join button: which app opens a meeting. Rules are checked top to bottom; first fit wins.
+    var joinRules: [JoinRule] = []
+    var meetingProviders: [MeetingProvider] = MeetingProvider.defaults
+
     // Paired devices
     var syncTimers = true
 
@@ -76,6 +82,28 @@ struct Settings: Codable, Equatable {
         "skip": Hotkey(keyCode: 1, mods: 6400, label: "⌃⌥⌘S"),
         "snooze": Hotkey(keyCode: 2, mods: 6400, label: "⌃⌥⌘D"),
     ]
+
+    static let defaultPostureTips = [
+        "Shoulders down and back",
+        "Feet flat on the floor",
+        "Sit back and let the chair hold you",
+        "Chin in, ears over your shoulders",
+        "Top of the screen at eye level",
+        "Unclench your jaw",
+        "Relax your hands and wrists",
+        "Roll your shoulders a few times",
+        "Elbows by your sides, bent about 90°",
+        "Breathe in deep and sit tall",
+        "Stand up for a moment",
+        "Tilt your head gently side to side",
+    ]
+
+    /// The posture text to show for the nth reminder: cycles through the tips, or the single message.
+    func postureMessage(_ n: Int) -> String {
+        let tips = postureTips.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        guard postureVaried, !tips.isEmpty else { return postureText }
+        return tips[((n % tips.count) + tips.count) % tips.count]
+    }
 
     /// Decodes saved settings, filling in defaults for anything missing (e.g. after an update).
     static func decode(_ data: Data) -> Settings? {

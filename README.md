@@ -14,7 +14,11 @@ Written from scratch in Swift. No account, no subscription, nothing sent off you
   It waits for you to stop typing, and restarts the timer when you've been away.
 - **Meeting alerts**: a full-screen alert shortly before a calendar event (and optionally when a
   reminder is due), with a Join button when the event has a Zoom, Meet, Teams or similar link.
-- **Blink and posture reminders**: small pop-ups that don't interrupt typing.
+- **Join rules**: you decide which app opens each meeting. Match by calendar or client (names,
+  words or email domains), then by meeting service, then open in the default app, a specific app
+  (Zoom, Teams…) or a browser and Chrome-style profile. The list of meeting services is editable too.
+- **Blink and posture reminders**: small pop-ups that don't interrupt typing. Posture reminders
+  rotate through a list of short tips you can edit.
 - **Keyboard shortcuts**: break now, long break, pause/resume, skip, snooze, open Settings. All editable.
 - **Pairing**: up to 3 other Macs on the same network share settings and take breaks together.
   Pair with a 6-digit code.
@@ -73,7 +77,9 @@ That builds the app, puts it in Applications and opens it.
 | --- | --- |
 | `Sources/Engine.swift` | The break timer and its rules |
 | `Sources/Sensors.swift` | Camera, microphone, idle and calendar checks |
-| `Sources/Alerts.swift` | Meeting and reminder alerts |
+| `Sources/Alerts.swift` | Meeting and reminder alerts, and opening a meeting the way a Join rule says |
+| `Sources/JoinRules.swift` | Join rules and meeting services: which link, which rule fits |
+| `Sources/JoinRulesView.swift` | The Join tab in Settings |
 | `Sources/Windows.swift` | Break screen, heads-up panel, reminder pop-ups, glass look |
 | `Sources/Doodles.swift` | The cartoon characters, app icon and menu bar eyes |
 | `Sources/Sync.swift` | Pairing and syncing between Macs |
@@ -83,9 +89,11 @@ That builds the app, puts it in Applications and opens it.
 | `Sources/App.swift` | Menu bar item and start-up |
 | `build.sh` | Builds `build/RestStop.app` |
 | `install.sh` | Builds, then installs into Applications |
+| `test.sh` | Runs the logic checks in `Tests/` (no windows needed) |
 
 ## Developer checks
 
+    ./test.sh                                                                       # Join rules and settings checks
     ./build.sh
     build/RestStop.app/Contents/MacOS/RestStop --render-sheet docs/characters.png   # picture of every character
     open -n build/RestStop.app --args --demo-break                                  # show a break straight away
