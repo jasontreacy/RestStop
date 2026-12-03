@@ -19,22 +19,6 @@ jobs:
         run: ./build.sh
       - name: Launch check (start every screen once)
         run: ./smoke.sh
-      - name: TEMPORARY print pictures to the log for review
-        if: always()
-        run: |
-          cd build/screens
-          for f in *.jpg; do
-            n=${f%.jpg}
-            w=$(sips -g pixelWidth "$f" | awk '/pixelWidth/{print $2}')
-            h=$(sips -g pixelHeight "$f" | awk '/pixelHeight/{print $2}')
-            echo "DIM $n $w $h"
-            case "$n" in
-              *) sips -Z 1400 -s format jpeg -s formatOptions 50 "$f" --out "/tmp/$f" >/dev/null ;;
-            esac
-            echo "=====BEGIN $n====="
-            base64 -i "/tmp/$f" -b 160
-            echo "=====END $n====="
-          done
       - name: Keep the pictures
         if: always()
         uses: actions/upload-artifact@v4
