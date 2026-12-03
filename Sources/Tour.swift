@@ -5,6 +5,7 @@ import SwiftUI
 /// last page RestStop is set up. Shown once on first launch and again from Settings › General.
 struct TourView: View {
     static let pageCount = 5
+    static let size = NSSize(width: 580, height: 640)
 
     @ObservedObject var store: SettingsStore
     let engine: BreakEngine
@@ -49,13 +50,13 @@ struct TourView: View {
             }
             .padding(16)
         }
-        .frame(width: 580, height: 620)
+        .frame(width: Self.size.width, height: Self.size.height)
     }
 
     /// The top of every page: a character, a title and one sentence.
     private func heading(_ kind: DoodleKind, _ title: String, _ lead: String) -> some View {
         VStack(spacing: 10) {
-            AnimatedDoodle(kind: kind, size: 92)
+            AnimatedDoodle(kind: kind, size: 84)
             Text(title).font(.system(size: 26, weight: .bold, design: .rounded))
             Text(lead).font(.title3).foregroundStyle(.secondary)
                 .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
@@ -143,21 +144,23 @@ struct TourView: View {
         VStack(spacing: 0) {
             heading(.checklist, "Power tips", "Everything also works from the keyboard and the menu bar.")
             Form {
-                Section("Keyboard shortcuts (they work from any app)") {
-                    ForEach(HotkeyAction.all) { a in
+                Section {
+                    ForEach(HotkeyAction.all.filter { store.s.hotkeys[$0.id] != nil }) { a in
                         HStack {
                             Text(a.title)
                             Spacer()
-                            Text(store.s.hotkeys[a.id]?.label ?? "Not set").foregroundStyle(.secondary).monospaced()
+                            Text(store.s.hotkeys[a.id]?.label ?? "").foregroundStyle(.secondary).monospaced()
                         }
                     }
+                } header: {
+                    Text("Keyboard shortcuts (they work from any app)")
+                } footer: {
+                    Text("Change them, or add ones for a long break and for Settings, in Settings › Shortcuts.")
                 }
                 Section {
-                    Label("Click the eyes to pause breaks, join your next meeting or switch reminders on and off.", systemImage: "menubar.rectangle")
-                    Label("Can't see the eyes? Open RestStop again from Applications and Settings appears.", systemImage: "questionmark.circle")
                     Button("Open Settings") { openSettings("breaks") }
                 } footer: {
-                    Text("Change the shortcuts in Settings › Shortcuts. Working hours and opening at login are under General.")
+                    Text("Click the eyes in the menu bar to pause breaks, join your next meeting or switch reminders on and off. Can't see the eyes? Open RestStop again from Applications and Settings appears.")
                 }
             }
             .formStyle(.grouped)

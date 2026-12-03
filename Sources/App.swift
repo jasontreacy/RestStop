@@ -342,6 +342,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         w.title = "Welcome to RestStop"
         w.styleMask = [.titled, .closable]
         w.isReleasedWhenClosed = false
+        w.setContentSize(TourView.size)   // the window has no size until it is told one, and centring needs it
         if let f = activeScreen()?.visibleFrame {
             w.setFrameOrigin(NSPoint(x: f.midX - w.frame.width / 2, y: f.midY - w.frame.height / 2))
         } else {
