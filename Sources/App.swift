@@ -141,6 +141,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             soon { self.statusItem.button?.performClick(nil) }
         } else if args.contains("--demo-tour") {
             openTour(page: value(after: "--demo-tour").flatMap { Int($0) } ?? 0)
+        } else if args.contains("--demo-rule") {
+            showSettings(tab: "join")   // JoinRulesTab sees the same switch and opens its rule sheet
         } else if args.contains("--demo-settings") {
             showSettings(tab: value(after: "--demo-settings"))
         } else {

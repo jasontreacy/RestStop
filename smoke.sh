@@ -43,6 +43,7 @@ shot() {
 shot plain
 for tab in breaks smart alerts join reminders shortcuts devices general; do shot "settings-$tab" --demo-settings $tab; done
 for page in 0 1 2 3 4; do shot "tour-$page" --demo-tour $page; done
+shot rule-editor --demo-rule
 shot menu --demo-menu
 shot break --demo-break
 shot alert --demo-alert

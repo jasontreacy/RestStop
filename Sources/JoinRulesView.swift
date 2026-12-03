@@ -8,7 +8,8 @@ import UniformTypeIdentifiers
 struct JoinRulesTab: View {
     @ObservedObject var store: SettingsStore
     @ObservedObject var calendar = CalendarService.shared
-    @State private var editing: JoinRule?
+    // "--demo-rule" opens the rule sheet straight away, for the pictures the build check takes.
+    @State private var editing: JoinRule? = CommandLine.arguments.contains("--demo-rule") ? JoinRule() : nil
 
     var body: some View {
         Form {
@@ -75,7 +76,7 @@ struct JoinRulesTab: View {
             Section {
                 ForEach($store.s.meetingProviders) { $p in
                     HStack {
-                        TextField("Name", text: $p.name).frame(width: 150)
+                        TextField("Name", text: $p.name).labelsHidden().frame(width: 150)
                         ListField(prompt: "Web addresses, comma separated", items: $p.domains)
                         Button { store.s.meetingProviders.removeAll { $0.id == p.id } } label: { Image(systemName: "minus.circle") }
                             .buttonStyle(.borderless).help("Stop recognizing this service")
@@ -143,6 +144,7 @@ struct ListField: View {
 
     var body: some View {
         TextField(prompt, text: $text)
+            .labelsHidden()
             .onAppear { text = items.joined(separator: ", ") }
             .onChange(of: text) { _, new in
                 let parsed = Self.parse(new)
@@ -214,7 +216,7 @@ struct JoinRuleEditor: View {
                     } else {
                         Text("Allow calendar access (Meeting Alerts tab) to pick calendars.").foregroundStyle(.secondary)
                     }
-                    TextField("Client (optional): names, words or email domains, comma separated", text: $rule.clientTerms)
+                    TextField("Client (optional)", text: $rule.clientTerms, prompt: Text("names, words or email domains, comma separated"))
                 } header: { Text("1. Which meetings") } footer: {
                     Text("Tick no calendars to match any calendar. Client words are looked for in the title, notes, organizer and invitee emails, so “acme.com” catches everyone from Acme.")
                 }
@@ -245,7 +247,7 @@ struct JoinRuleEditor: View {
                         }
                         if BrowserProfiles.supportsProfiles(rule.browserBundleID) {
                             if profiles.isEmpty {
-                                TextField("Profile folder (e.g. Profile 1), blank = last used", text: $rule.browserProfile)
+                                TextField("Profile folder", text: $rule.browserProfile, prompt: Text("e.g. Profile 1 (blank = last used)"))
                             } else {
                                 Picker("Profile", selection: $rule.browserProfile) {
                                     Text("Last used").tag("")

@@ -106,7 +106,7 @@ That builds the app, puts it in Applications and opens it.
     open -n build/RestStop.app --args --demo-settings join                          # open Settings on one tab
     open -n build/RestStop.app --args --demo-tour                                   # show the tour
 
-Quit RestStop first: a second copy closes itself straight away. Other switches are `--demo-join-alert`,
+Quit RestStop first: a second copy closes itself straight away. Other switches are `--demo-rule`, `--demo-join-alert`,
 `--demo-warning`, `--demo-reminder` and `--demo-menu`.
 
 Every push to a branch is also built on GitHub (`.github/workflows/build.yml`): it runs the logic

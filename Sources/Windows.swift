@@ -220,12 +220,17 @@ struct WarningView: View {
     @ObservedObject var engine: BreakEngine
     @ObservedObject var store: SettingsStore
 
+    private var headline: String {
+        if engine.remaining <= 0 { return "Break when you stop typing" }
+        if engine.remaining > 90 { return "Break in \(clock(engine.remaining))" }
+        return "Break in \(Int(engine.remaining.rounded(.up)))s"
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 AnimatedDoodle(kind: .eyes, size: 34)
-                Text(engine.remaining > 0 ? "Break in \(Int(engine.remaining.rounded(.up)))s" : "Break when you stop typing")
-                    .font(.headline).monospacedDigit()
+                Text(verbatim: headline).font(.headline).monospacedDigit()
             }
             HStack(spacing: 6) {
                 Button("Start now") { engine.startBreak(long: engine.nextIsLong, remote: false) }

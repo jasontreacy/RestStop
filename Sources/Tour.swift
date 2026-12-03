@@ -49,7 +49,7 @@ struct TourView: View {
             }
             .padding(16)
         }
-        .frame(width: 580, height: 560)
+        .frame(width: 580, height: 620)
     }
 
     /// The top of every page: a character, a title and one sentence.
@@ -153,10 +153,11 @@ struct TourView: View {
                     }
                 }
                 Section {
-                    Label("Click the eyes in the menu bar to pause breaks, join your next meeting or switch reminders on and off.", systemImage: "menubar.rectangle")
+                    Label("Click the eyes to pause breaks, join your next meeting or switch reminders on and off.", systemImage: "menubar.rectangle")
                     Label("Can't see the eyes? Open RestStop again from Applications and Settings appears.", systemImage: "questionmark.circle")
-                    Label("Working hours, opening at login and pairing with your other Macs are in Settings.", systemImage: "gearshape")
                     Button("Open Settings") { openSettings("breaks") }
+                } footer: {
+                    Text("Change the shortcuts in Settings › Shortcuts. Working hours and opening at login are under General.")
                 }
             }
             .formStyle(.grouped)

@@ -29,8 +29,7 @@ jobs:
             h=$(sips -g pixelHeight "$f" | awk '/pixelHeight/{print $2}')
             echo "DIM $n $w $h"
             case "$n" in
-              settings-*|tour-*|first-launch|plain) sips -c $((h*3/4)) $((w/2)) -s format jpeg -s formatOptions 55 "$f" --out "/tmp/$f" >/dev/null ;;
-              *) sips -Z 1400 -s format jpeg -s formatOptions 45 "$f" --out "/tmp/$f" >/dev/null ;;
+              *) sips -Z 1400 -s format jpeg -s formatOptions 50 "$f" --out "/tmp/$f" >/dev/null ;;
             esac
             echo "=====BEGIN $n====="
             base64 -i "/tmp/$f" -b 160
