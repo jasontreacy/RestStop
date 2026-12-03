@@ -1,0 +1,28 @@
+# Builds RestStop on a Mac, runs the logic checks, then starts every screen once to make sure
+# nothing crashes. Pictures of each screen are saved with the run (Artifacts › screens).
+name: Build
+on:
+  push:
+    branches-ignore: [main]
+  pull_request:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: macos-26   # the app uses the macOS 26 SDK (Liquid Glass)
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: xcrun swiftc --version
+      - name: Logic checks
+        run: ./test.sh
+      - name: Build the app (Apple silicon and Intel)
+        run: ./build.sh
+      - name: Launch check (start every screen once)
+        run: ./smoke.sh
+      - name: Keep the pictures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: screens
+          path: build/screens
+          if-no-files-found: ignore

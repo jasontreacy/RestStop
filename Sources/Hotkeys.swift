@@ -1,6 +1,21 @@
 import AppKit
 import Carbon.HIToolbox
 
+/// The things a keyboard shortcut can do, in the order Settings lists them.
+struct HotkeyAction: Identifiable {
+    let id: String
+    let title: String
+
+    static let all = [
+        HotkeyAction(id: "breakNow", title: "Take a break now"),
+        HotkeyAction(id: "longBreakNow", title: "Take a long break now"),
+        HotkeyAction(id: "togglePause", title: "Pause or resume breaks"),
+        HotkeyAction(id: "skip", title: "Skip the current or next break"),
+        HotkeyAction(id: "snooze", title: "Snooze the break"),
+        HotkeyAction(id: "settings", title: "Open Settings"),
+    ]
+}
+
 /// System-wide keyboard shortcuts. Uses the standard macOS hot-key service, so no permission is needed.
 final class HotkeyCenter {
     static let shared = HotkeyCenter()

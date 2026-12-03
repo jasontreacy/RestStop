@@ -129,7 +129,7 @@ final class CalendarService: ObservableObject {
     let store = EKEventStore()
     @Published var eventsAuthorized = EKEventStore.authorizationStatus(for: .event) == .fullAccess
     @Published var remindersAuthorized = EKEventStore.authorizationStatus(for: .reminder) == .fullAccess
-    private(set) var events: [EKEvent] = []
+    @Published private(set) var events: [EKEvent] = []
     private(set) var reminders: [EKReminder] = []
     private var lastFetch = Date.distantPast
 
@@ -151,9 +151,31 @@ final class CalendarService: ObservableObject {
         }
     }
 
-    func refreshIfNeeded(wantReminders: Bool) {
-        guard Date().timeIntervalSince(lastFetch) > 60 else { return }
+    /// Notices access that was granted or taken away in System Settings while RestStop was running.
+    private func recheckAccess() {
+        let ev = EKEventStore.authorizationStatus(for: .event) == .fullAccess
+        let rem = EKEventStore.authorizationStatus(for: .reminder) == .fullAccess
+        if (ev && !eventsAuthorized) || (rem && !remindersAuthorized) { store.reset() }
+        if ev != eventsAuthorized { eventsAuthorized = ev }
+        if rem != remindersAuthorized { remindersAuthorized = rem }
+    }
+
+    /// Asks for calendar access, or opens System Settings if macOS won't ask again.
+    func requestOrOpenSettings() {
+        switch EKEventStore.authorizationStatus(for: .event) {
+        case .notDetermined: requestEvents()
+        case .fullAccess: recheckAccess()
+        default:
+            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars") {
+                NSWorkspace.shared.open(url)
+            }
+        }
+    }
+
+    func refreshIfNeeded(wantReminders: Bool, force: Bool = false) {
+        guard force || Date().timeIntervalSince(lastFetch) > 60 else { return }
         lastFetch = Date()
+        recheckAccess()
         let now = Date()
         if eventsAuthorized {
             let pred = store.predicateForEvents(withStart: now.addingTimeInterval(-12 * 3600), end: now.addingTimeInterval(24 * 3600), calendars: nil)
@@ -173,10 +195,5 @@ final class CalendarService: ObservableObject {
     func currentEvent(attendeesOnly: Bool) -> EKEvent? {
         let now = Date()
         return events.first { $0.startDate <= now && $0.endDate > now && (!attendeesOnly || $0.hasAttendees) }
-    }
-
-    func nextEvent(excluding: [String]) -> EKEvent? {
-        let now = Date()
-        return events.first { $0.startDate > now && !excluding.contains($0.calendar.calendarIdentifier) }
     }
 }

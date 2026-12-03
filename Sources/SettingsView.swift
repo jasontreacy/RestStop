@@ -24,24 +24,33 @@ struct Num: View {
     }
 }
 
+/// Which Settings tab is showing, so the menu and the tour can open Settings at the right place.
+final class SettingsNav: ObservableObject {
+    static let tabs = ["breaks", "smart", "alerts", "join", "reminders", "shortcuts", "devices", "general"]
+    @Published var tab = "breaks"
+}
+
 struct SettingsView: View {
     @ObservedObject var store: SettingsStore
-    @ObservedObject var engine: BreakEngine
+    let engine: BreakEngine
     @ObservedObject var sync: SyncService
+    @ObservedObject var nav: SettingsNav
     @ObservedObject var calendar = CalendarService.shared
     let alerts: AlertManager
+    let showTour: () -> Void
 
     var body: some View {
-        TabView {
-            breaks.tabItem { Label("Breaks", systemImage: "eye") }
-            smartPause.tabItem { Label("Smart Pause", systemImage: "pause.circle") }
-            meetingAlerts.tabItem { Label("Meeting Alerts", systemImage: "calendar.badge.clock") }
-            reminders.tabItem { Label("Reminders", systemImage: "figure.stand") }
-            shortcuts.tabItem { Label("Shortcuts", systemImage: "keyboard") }
-            devices.tabItem { Label("Devices", systemImage: "laptopcomputer.and.iphone") }
-            general.tabItem { Label("General", systemImage: "gearshape") }
+        TabView(selection: $nav.tab) {
+            breaks.tabItem { Label("Breaks", systemImage: "eye") }.tag("breaks")
+            smartPause.tabItem { Label("Smart Pause", systemImage: "pause.circle") }.tag("smart")
+            meetingAlerts.tabItem { Label("Meeting Alerts", systemImage: "calendar.badge.clock") }.tag("alerts")
+            JoinRulesTab(store: store).tabItem { Label("Join", systemImage: "video") }.tag("join")
+            reminders.tabItem { Label("Reminders", systemImage: "figure.stand") }.tag("reminders")
+            shortcuts.tabItem { Label("Shortcuts", systemImage: "keyboard") }.tag("shortcuts")
+            devices.tabItem { Label("Devices", systemImage: "laptopcomputer.and.iphone") }.tag("devices")
+            general.tabItem { Label("General", systemImage: "gearshape") }.tag("general")
         }
-        .frame(width: 640, height: 600)
+        .frame(width: 720, height: 600)
     }
 
     // MARK: Breaks
@@ -166,12 +175,7 @@ struct SettingsView: View {
             Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.yellow)
             Text("RestStop needs access to your calendar.")
             Spacer()
-            Button("Allow…") {
-                calendar.requestEvents()
-                if EKEventStore.authorizationStatus(for: .event) == .denied {
-                    NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars")!)
-                }
-            }
+            Button("Allow…") { calendar.requestOrOpenSettings() }
         }
     }
 
@@ -185,7 +189,7 @@ struct SettingsView: View {
                     set: { store.s.alertsEnabled = $0; if $0 && !calendar.eventsAuthorized { calendar.requestEvents() } }))
                 if store.s.alertsEnabled && !calendar.eventsAuthorized { calendarWarning }
             } footer: {
-                Text("The alert covers the whole screen so you can't miss it, with a Join button when the event has a Zoom, Meet, Teams or similar link.")
+                Text("The alert covers the whole screen so you can't miss it, with a Join button when the event has a Zoom, Meet, Teams or similar link. Choose which app or browser opens each meeting in the Join tab.")
             }
             if store.s.alertsEnabled {
                 Section("When") {
@@ -239,13 +243,40 @@ struct SettingsView: View {
                 Toggle("Remind me to check my posture", isOn: $store.s.postureEnabled)
                 if store.s.postureEnabled {
                     Num(title: "Every", value: $store.s.postureMinutes, range: 1...240)
-                    TextField("Text", text: $store.s.postureText)
+                    Picker("Show", selection: $store.s.postureVaried) {
+                        Text("A different tip each time").tag(true)
+                        Text("The same message").tag(false)
+                    }
+                    if !store.s.postureVaried {
+                        TextField("Message", text: $store.s.postureText)
+                    }
+                }
+            }
+            if store.s.postureEnabled && store.s.postureVaried {
+                Section {
+                    ForEach(store.s.postureTips.indices, id: \.self) { i in
+                        HStack {
+                            TextField("Tip", text: Binding(
+                                get: { store.s.postureTips.indices.contains(i) ? store.s.postureTips[i] : "" },
+                                set: { if store.s.postureTips.indices.contains(i) { store.s.postureTips[i] = $0 } }))
+                                .labelsHidden()
+                            Button { store.s.postureTips.remove(at: i) } label: { Image(systemName: "minus.circle") }
+                                .buttonStyle(.borderless).help("Remove this tip")
+                        }
+                    }
+                    HStack {
+                        Button("Add a tip") { store.s.postureTips.append("") }
+                        Spacer()
+                        Button("Restore the built-in tips") { store.s.postureTips = Settings.defaultPostureTips }
+                    }
+                } header: { Text("Posture tips") } footer: {
+                    Text("RestStop cycles through these, one per reminder. Keep them short so they fit the pop-up.")
                 }
             }
             Section {
                 Num(title: "Stay on screen for", value: $store.s.reminderSeconds, range: 1...15, unit: "sec")
                 Toggle("Play a soft sound", isOn: $store.s.reminderSound)
-                Button("Show an example") { engine.showReminder?("figure.stand", store.s.postureText) }
+                Button("Show an example") { engine.showReminder?("figure.stand", engine.nextPostureTip()) }
             } footer: {
                 Text("These are small pop-ups at the top of the screen. They don't take over the screen or steal your typing, and they stay quiet during meetings.")
             }
@@ -258,12 +289,9 @@ struct SettingsView: View {
     private var shortcuts: some View {
         Form {
             Section {
-                HotkeyRow(action: "breakNow", title: "Take a break now", store: store)
-                HotkeyRow(action: "longBreakNow", title: "Take a long break now", store: store)
-                HotkeyRow(action: "togglePause", title: "Pause or resume breaks", store: store)
-                HotkeyRow(action: "skip", title: "Skip the current or next break", store: store)
-                HotkeyRow(action: "snooze", title: "Snooze the break", store: store)
-                HotkeyRow(action: "settings", title: "Open Settings", store: store)
+                ForEach(HotkeyAction.all) { a in
+                    HotkeyRow(action: a.id, title: a.title, store: store)
+                }
             } footer: {
                 Text("These work from any app. Click a shortcut, then press the new keys (include ⌘, ⌥ or ⌃). Esc cancels.")
             }
@@ -329,6 +357,7 @@ struct SettingsView: View {
 
     @State private var loginOn = SMAppService.mainApp.status == .enabled
     @State private var loginError = ""
+    @State private var confirmReset = false
 
     private var general: some View {
         Form {
@@ -363,12 +392,19 @@ struct SettingsView: View {
                 }
             }
             Section {
-                Button("Reset all settings to defaults") { store.s = Settings() }
+                Button("Take the tour again") { showTour() }
+                Button("Reset all settings to defaults…") { confirmReset = true }
             } footer: {
                 Text("RestStop is your own app: no account, no subscription, no data sent anywhere.")
             }
         }
         .formStyle(.grouped)
+        .confirmationDialog("Reset every RestStop setting?", isPresented: $confirmReset) {
+            Button("Reset all settings", role: .destructive) { store.s = Settings() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This puts every setting back to how it started, including your Join rules, posture tips and shortcuts. Paired Macs follow. It can't be undone.")
+        }
     }
 
     private func minutesBinding(_ m: Binding<Int>) -> Binding<Date> {
