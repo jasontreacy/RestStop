@@ -18,36 +18,44 @@ struct AlertItem: Equatable {
 /// Shows a full-screen alert shortly before a calendar event (or when a reminder is due).
 final class AlertManager: ObservableObject {
     @Published private(set) var current: AlertItem?
+    /// Called when an alert closes. `joined` is true if the user pressed Join.
+    var onClose: ((_ joined: Bool) -> Void)?
     private var handled: Set<String> = []
     private var snoozed: [String: Date] = [:]
     private var shownAt = Date()
     private var glass = true
     private let overlay = OverlayController(level: NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 1))
 
-    private func candidates(_ s: Settings) -> [AlertItem] {
+    /// Everything that could alert, soonest first. The Join plan is only worked out for the one that gets shown.
+    private func candidates(_ s: Settings) -> [(item: AlertItem, event: EKEvent?)] {
         let cal = CalendarService.shared
-        var out: [AlertItem] = cal.events.compactMap { e in
-            guard !s.alertExcludedCalendars.contains(e.calendar.calendarIdentifier),
+        var out: [(item: AlertItem, event: EKEvent?)] = cal.events.compactMap { e -> (item: AlertItem, event: EKEvent?)? in
+            guard !s.alertExcludedCalendars.contains(e.calendar?.calendarIdentifier ?? ""),
                   !s.alertAttendeesOnly || e.hasAttendees else { return nil }
-            return AlertItem(key: "\(e.eventIdentifier ?? e.title ?? "")@\(e.startDate.timeIntervalSince1970)",
-                             title: e.title ?? "Event", start: e.startDate, end: e.endDate,
-                             location: e.location.flatMap { $0.isEmpty ? nil : $0 },
-                             join: Self.plan(for: e, s))
+            let item = AlertItem(key: "\(e.eventIdentifier ?? e.title ?? "")@\(e.startDate.timeIntervalSince1970)",
+                                 title: e.title ?? "Event", start: e.startDate, end: e.endDate,
+                                 location: e.location.flatMap { $0.isEmpty ? nil : $0 })
+            return (item: item, event: e)
         }
         if s.alertReminders {
-            out += cal.reminders.compactMap { r in
+            out += cal.reminders.compactMap { r -> (item: AlertItem, event: EKEvent?)? in
                 guard let due = r.dueDateComponents.flatMap({ Calendar.current.date(from: $0) }),
                       r.dueDateComponents?.hour != nil else { return nil }
-                return AlertItem(key: "r:\(r.calendarItemIdentifier)@\(due.timeIntervalSince1970)",
-                                 title: r.title ?? "Reminder", start: due, isReminder: true)
+                let item = AlertItem(key: "r:\(r.calendarItemIdentifier)@\(due.timeIntervalSince1970)",
+                                     title: r.title ?? "Reminder", start: due, isReminder: true)
+                return (item: item, event: nil)
             }
         }
-        return out.sorted { $0.start < $1.start }
+        return out.sorted { $0.item.start < $1.item.start }
     }
 
     static func context(_ e: EKEvent) -> MeetingContext {
         func person(_ p: EKParticipant) -> String {
-            [p.name, p.url.absoluteString.replacingOccurrences(of: "mailto:", with: "")].compactMap { $0 }.joined(separator: " ")
+            // EventKit promises every invitee has an address, but some calendars return none, and
+            // reading it the usual way then crashes the app. Asking this way gives nil instead.
+            let address = (p.perform(#selector(getter: EKParticipant.url))?.takeUnretainedValue() as? URL)?.absoluteString ?? ""
+            return [p.name ?? "", address.replacingOccurrences(of: "mailto:", with: "")]
+                .filter { !$0.isEmpty }.joined(separator: " ")
         }
         return MeetingContext(calendarID: e.calendar?.calendarIdentifier ?? "", calendarTitle: e.calendar?.title ?? "",
                               title: e.title ?? "", location: e.location, notes: e.notes, url: e.url?.absoluteString,
@@ -66,13 +74,15 @@ final class AlertManager: ObservableObject {
             return
         }
         guard s.alertsEnabled else { return }
-        for item in candidates(s) where !handled.contains(item.key) {
-            if let until = snoozed[item.key] {
+        for (candidate, event) in candidates(s) where !handled.contains(candidate.key) {
+            if let until = snoozed[candidate.key] {
                 if until > now { continue }
             } else {
-                let lead = item.isReminder ? 0 : s.alertLeadMinutes * 60
-                guard now >= item.start.addingTimeInterval(-lead), now < item.start.addingTimeInterval(600) else { continue }
+                let lead = candidate.isReminder ? 0 : s.alertLeadMinutes * 60
+                guard now >= candidate.start.addingTimeInterval(-lead), now < candidate.start.addingTimeInterval(600) else { continue }
             }
+            var item = candidate
+            if let event { item.join = Self.plan(for: event, s) }
             show(item, sound: s.alertSound)
             break
         }
@@ -86,27 +96,32 @@ final class AlertManager: ObservableObject {
         if sound { NSSound(named: "Submarine")?.play() }
     }
 
-    func showTest() {
+    /// An example alert. `join` adds a Join button (used for the developer screenshots only).
+    func showTest(join: JoinPlan? = nil) {
         show(AlertItem(key: "test-\(Date().timeIntervalSince1970)", title: "Example meeting",
                        start: Date().addingTimeInterval(60), end: Date().addingTimeInterval(1860),
-                       location: "This is a test alert", join: nil), sound: true)
+                       location: "This is a test alert", join: join), sound: true)
     }
 
-    func dismiss() {
-        if let c = current { handled.insert(c.key) }
-        current = nil
-        overlay.hide()
-    }
+    func dismiss() { close(done: true, joined: false) }
 
     func snooze(until: Date) {
         if let c = current { snoozed[c.key] = until }
-        current = nil
-        overlay.hide()
+        close(done: false, joined: false)
     }
 
     func join() {
         if let plan = current?.join { JoinLauncher.open(plan) }
-        dismiss()
+        close(done: true, joined: true)
+    }
+
+    private func close(done: Bool, joined: Bool) {
+        guard let c = current else { return }
+        if done { handled.insert(c.key) }
+        current = nil
+        // After Join, leave the meeting app in front rather than going back to the app used before.
+        overlay.hide(restoreFocus: !joined)
+        onClose?(joined)
     }
 }
 
@@ -190,26 +205,43 @@ enum JoinLauncher {
         case .systemDefault:
             NSWorkspace.shared.open(url)
         case .app:
-            openIn(rule.appBundleID, url)
+            // Zoom and Teams go straight into the meeting from their own kind of link.
+            // If the app turns that down, give it the ordinary link instead.
+            if let native = JoinRules.appLink(url, appBundleID: rule.appBundleID) {
+                openIn(rule.appBundleID, native, otherwise: { openIn(rule.appBundleID, url) })
+            } else {
+                openIn(rule.appBundleID, url)
+            }
         case .browser:
             let profile = rule.browserProfile.trimmingCharacters(in: .whitespaces)
-            if profile.isEmpty || rule.browserBundleID.isEmpty { openIn(rule.browserBundleID, url); return }
+            guard !profile.isEmpty, !rule.browserBundleID.isEmpty,
+                  NSWorkspace.shared.urlForApplication(withBundleIdentifier: rule.browserBundleID) != nil else {
+                openIn(rule.browserBundleID, url)
+                return
+            }
             // Chrome-style browsers pick a profile from a launch argument. "open -n" hands it to the
             // already-running browser, which opens the link in a window for that profile.
             let p = Process()
             p.executableURL = URL(fileURLWithPath: "/usr/bin/open")
             p.arguments = ["-n", "-b", rule.browserBundleID, "--args", "--profile-directory=\(profile)", url.absoluteString]
+            p.terminationHandler = { done in
+                if done.terminationStatus != 0 { DispatchQueue.main.async { openIn(rule.browserBundleID, url) } }
+            }
             do { try p.run() } catch { openIn(rule.browserBundleID, url) }
         }
     }
 
-    /// Opens the link in a specific app, or the default app if that one isn't installed.
-    static func openIn(_ bundleID: String, _ url: URL) {
+    /// Opens the link in a specific app. If that app isn't installed or can't open the link, `otherwise`
+    /// runs instead; when none is given, the Mac's default app opens the link.
+    static func openIn(_ bundleID: String, _ url: URL, otherwise: (() -> Void)? = nil) {
+        let fallback: () -> Void = otherwise ?? { _ = NSWorkspace.shared.open(url) }
         guard !bundleID.isEmpty, let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else {
-            NSWorkspace.shared.open(url)
+            fallback()
             return
         }
-        NSWorkspace.shared.open([url], withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration())
+        NSWorkspace.shared.open([url], withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration()) { _, error in
+            if error != nil { DispatchQueue.main.async(execute: fallback) }
+        }
     }
 
     /// A short line for the alert and Settings, e.g. "Opens in Google Chrome (Work)".
@@ -251,7 +283,17 @@ enum BrowserProfiles {
 
     static func supportsProfiles(_ bundleID: String) -> Bool { dataFolders[bundleID] != nil }
 
+    private static var cache: [String: (at: Date, profiles: [Profile])] = [:]
+
+    /// The browser's profiles. Remembered for a few seconds, because the menu and Settings ask often.
     static func list(_ bundleID: String) -> [Profile] {
+        if let hit = cache[bundleID], Date().timeIntervalSince(hit.at) < 15 { return hit.profiles }
+        let found = read(bundleID)
+        cache[bundleID] = (at: Date(), profiles: found)
+        return found
+    }
+
+    private static func read(_ bundleID: String) -> [Profile] {
         guard let folder = dataFolders[bundleID] else { return [] }
         let file = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Application Support/\(folder)/Local State")

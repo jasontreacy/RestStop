@@ -14,17 +14,27 @@ final class ClickHostingView<V: View>: NSHostingView<V> {
 /// Covers every screen with a SwiftUI view (used for breaks and meeting alerts).
 final class OverlayController {
     private var windows: [NSWindow] = []
-    private var previousApp: NSRunningApplication?
     private let level: NSWindow.Level
+
+    // A break and a meeting alert can be up at the same time, so the app to go back to is shared:
+    // remembered when the first overlay appears, brought back when the last one closes.
+    private static var visibleCount = 0
+    private static var previousApp: NSRunningApplication?
 
     init(level: NSWindow.Level) { self.level = level }
 
     var isVisible: Bool { !windows.isEmpty }
 
     func show<V: View>(_ make: () -> V) {
+        let wasVisible = isVisible
         close()
-        let front = NSWorkspace.shared.frontmostApplication
-        if front?.processIdentifier != getpid() { previousApp = front }
+        if !wasVisible {
+            if Self.visibleCount == 0 {
+                let front = NSWorkspace.shared.frontmostApplication
+                Self.previousApp = front?.processIdentifier == getpid() ? nil : front
+            }
+            Self.visibleCount += 1
+        }
         for screen in NSScreen.screens {
             let w = KeyWindow(contentRect: screen.frame, styleMask: .borderless, backing: .buffered, defer: false)
             w.setFrame(screen.frame, display: false)
@@ -43,7 +53,8 @@ final class OverlayController {
         windows.first?.makeKey()
     }
 
-    func hide() {
+    /// Fades the overlay out. `restoreFocus` brings back the app that was in front before it appeared.
+    func hide(restoreFocus: Bool = true) {
         let closing = windows
         windows = []
         guard !closing.isEmpty else { return }
@@ -53,8 +64,10 @@ final class OverlayController {
         }, completionHandler: {
             closing.forEach { $0.orderOut(nil) }
         })
-        previousApp?.activate()
-        previousApp = nil
+        Self.visibleCount = max(0, Self.visibleCount - 1)
+        guard Self.visibleCount == 0 else { return }   // another overlay is still up: leave focus with it
+        if restoreFocus { Self.previousApp?.activate() }
+        Self.previousApp = nil
     }
 
     private func close() {

@@ -33,8 +33,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let breakOverlay = OverlayController(level: .screenSaver)
     let warning = WarningPanel()
     let toast = ReminderToast()
+    let nav = SettingsNav()
     var statusItem: NSStatusItem!
     var settingsWindow: NSWindow?
+    var tourWindow: NSWindow?
+    var registeredHotkeys: [String: Hotkey]?
     var bag = Set<AnyCancellable>()
     var pushWork: DispatchWorkItem?
     var shownMood: MenuIcon.Mood?
@@ -60,6 +63,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             toast.show(symbol: symbol, text: text, seconds: store.s.reminderSeconds, sound: store.s.reminderSound)
         }
         engine.alertShowing = { [unowned self] in alerts.current != nil }
+        alerts.onClose = { [unowned self] joined in
+            // Don't drop a break on someone who has just answered a meeting alert.
+            let wait = store.s.cooldownSeconds
+            engine.holdOff(joined ? max(wait, 60) : min(wait, 15))
+        }
         engine.broadcast = { [unowned self] name, value in if store.s.syncTimers { sync.sendEvent(name, value) } }
 
         sync.settingsProvider = { [unowned self] in (store.encoded, store.modifiedAt) }
@@ -99,15 +107,46 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         sync.start()
         updateStatus()
 
-        let args = CommandLine.arguments
-        if args.contains("--demo-break") {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.engine.startBreak(long: false, remote: true) }
-        } else if args.contains("--demo-alert") {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.alerts.showTest() }
-        } else if args.contains("--demo-settings") || !UserDefaults.standard.bool(forKey: "launchedBefore") {
-            UserDefaults.standard.set(true, forKey: "launchedBefore")
-            openSettings()
+        if !runDemo(CommandLine.arguments), !UserDefaults.standard.bool(forKey: "tourOffered") {
+            // First launch (or first launch since the tour was added): offer the tour once.
+            UserDefaults.standard.set(true, forKey: "tourOffered")
+            openTour()
         }
+    }
+
+    /// Developer switches that show one piece of RestStop straight away, e.g. `--demo-settings join`.
+    /// The build check on GitHub uses them to take a picture of every screen. Returns true if one was given.
+    private func runDemo(_ args: [String]) -> Bool {
+        /// The word after a switch, if there is one: the tab in "--demo-settings join".
+        func value(after flag: String) -> String? {
+            guard let i = args.firstIndex(of: flag), args.count > i + 1, !args[i + 1].hasPrefix("--") else { return nil }
+            return args[i + 1]
+        }
+        func soon(_ work: @escaping () -> Void) { DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: work) }
+
+        if args.contains("--demo-break") {
+            soon { self.engine.startBreak(long: false, remote: true) }
+        } else if args.contains("--demo-alert") {
+            soon { self.alerts.showTest() }
+        } else if args.contains("--demo-join-alert") {
+            soon {
+                guard let link = URL(string: "https://zoom.us/j/123456789") else { return }
+                self.alerts.showTest(join: JoinPlan(link: link, provider: MeetingProvider.defaults[0], rule: nil))
+            }
+        } else if args.contains("--demo-warning") {
+            soon { self.warning.show(engine: self.engine, store: self.store) }
+        } else if args.contains("--demo-reminder") {
+            soon { self.engine.showReminder?("figure.stand", self.engine.nextPostureTip()) }
+        } else if args.contains("--demo-menu") {
+            soon { self.statusItem.button?.performClick(nil) }
+        } else if args.contains("--demo-tour") {
+            openTour(page: value(after: "--demo-tour").flatMap { Int($0) } ?? 0)
+        } else if args.contains("--demo-settings") {
+            showSettings(tab: value(after: "--demo-settings"))
+        } else {
+            return false
+        }
+        return true
     }
 
     /// Opening RestStop again while it's running shows Settings. Handy if the menu bar icon is hidden.
@@ -117,6 +156,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func registerHotkeys() {
+        guard registeredHotkeys != store.s.hotkeys else { return }   // settings change often; shortcuts rarely
+        registeredHotkeys = store.s.hotkeys
         let actions: [String: () -> Void] = [
             "breakNow": { [unowned self] in engine.startBreak(long: false, remote: false) },
             "longBreakNow": { [unowned self] in engine.startBreak(long: true, remote: false) },
@@ -198,22 +239,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             add("Pause Breaks", nil, icon: "pause").submenu = sub
         }
 
-        // Meetings: the next one, and Join if it has a link (opened by the user's Join rules).
+        // Meetings: the one you're in or about to be in, and Join if it has a link (opened by the user's Join rules).
         menuJoinPlan = nil
         if s.alertsEnabled {
             menu.addItem(.separator())
             header("Meetings")
             let now = Date()
-            if let e = CalendarService.shared.events.first(where: {
-                $0.endDate > now && $0.startDate < now.addingTimeInterval(12 * 3600)
-                    && !s.alertExcludedCalendars.contains($0.calendar.calendarIdentifier)
-            }) {
+            let cal = CalendarService.shared
+            let shown = cal.events.filter { !s.alertExcludedCalendars.contains($0.calendar?.calendarIdentifier ?? "") }
+            if !cal.eventsAuthorized {
+                add("Allow Calendar Access…", #selector(allowCalendar), icon: "exclamationmark.triangle")
+            } else if let e = MeetingPicker.forMenu(shown, now: now, start: { $0.startDate }, end: { $0.endDate }) {
                 let day = Calendar.current.isDateInToday(e.startDate) ? "" : "Tomorrow "
                 let when = e.startDate <= now ? "Now" : "\(day)\(e.startDate.formatted(date: .omitted, time: .shortened))"
                 if s.showNextEventInMenu { add("\(when): \(e.title ?? "Event")", nil, icon: "calendar") }
                 if let plan = AlertManager.plan(for: e, s) {
                     menuJoinPlan = plan
                     add("Join \(plan.provider.name) Meeting", #selector(joinNext), icon: "video", key: "j").toolTip = JoinLauncher.describe(plan)
+                } else if !s.showNextEventInMenu {
+                    add("No meeting link to join", nil, icon: "calendar")
                 }
             } else {
                 add("No more meetings today", nil, icon: "calendar")
@@ -244,6 +288,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc func joinNext() { if let plan = menuJoinPlan { JoinLauncher.open(plan) } }
+    @objc func allowCalendar() { CalendarService.shared.requestOrOpenSettings() }
     @objc func toggleAlerts() {
         store.s.alertsEnabled.toggle()
         if store.s.alertsEnabled && !CalendarService.shared.eventsAuthorized { CalendarService.shared.requestEvents() }
@@ -260,9 +305,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
     @objc func quit() { NSApp.terminate(nil) }
 
-    @objc func openSettings() {
+    @objc func openSettings() { showSettings(tab: nil) }
+
+    /// Shows Settings, on a particular tab if one is named (see SettingsNav.tabs).
+    func showSettings(tab: String?) {
+        if let tab, SettingsNav.tabs.contains(tab) { nav.tab = tab }
         if settingsWindow == nil {
-            let host = NSHostingController(rootView: SettingsView(store: store, engine: engine, sync: sync, alerts: alerts))
+            let host = NSHostingController(rootView: SettingsView(store: store, engine: engine, sync: sync, nav: nav, alerts: alerts,
+                                                                  showTour: { [unowned self] in openTour() }))
             let w = NSWindow(contentViewController: host)
             w.title = "RestStop Settings"
             w.styleMask = [.titled, .closable, .miniaturizable]
@@ -277,6 +327,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NSApp.activate(ignoringOtherApps: true)
         settingsWindow?.makeKeyAndOrderFront(nil)
         settingsWindow?.orderFrontRegardless()
+    }
+
+    /// Shows the tour from its first page (or a given one), in front of everything else.
+    func openTour(page: Int = 0) {
+        tourWindow?.close()
+        let view = TourView(store: store, engine: engine, alerts: alerts,
+                            openSettings: { [unowned self] tab in showSettings(tab: tab) },
+                            close: { [unowned self] in tourWindow?.close() },
+                            page: min(max(page, 0), TourView.pageCount - 1))
+        let w = NSWindow(contentViewController: NSHostingController(rootView: view))
+        w.title = "Welcome to RestStop"
+        w.styleMask = [.titled, .closable]
+        w.isReleasedWhenClosed = false
+        if let f = activeScreen()?.visibleFrame {
+            w.setFrameOrigin(NSPoint(x: f.midX - w.frame.width / 2, y: f.midY - w.frame.height / 2))
+        } else {
+            w.center()
+        }
+        tourWindow = w
+        NSApp.activate(ignoringOtherApps: true)
+        w.makeKeyAndOrderFront(nil)
+        w.orderFrontRegardless()
     }
 }
 

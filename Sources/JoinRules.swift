@@ -110,9 +110,11 @@ struct JoinPlan: Equatable {
 }
 
 enum JoinRules {
+    private static let linkPattern = try? NSRegularExpression(pattern: #"https?://[^\s<>"']+"#, options: .caseInsensitive)
+
     /// Every meeting link in the texts, in order, with the service it belongs to.
     static func links(in texts: [String?], providers: [MeetingProvider]) -> [(url: URL, provider: MeetingProvider)] {
-        guard let re = try? NSRegularExpression(pattern: #"https?://[^\s<>"']+"#, options: .caseInsensitive) else { return [] }
+        guard let re = linkPattern, !providers.isEmpty else { return [] }
         var out: [(url: URL, provider: MeetingProvider)] = []
         for t in texts.compactMap({ $0 }) {
             for m in re.matches(in: t, range: NSRange(t.startIndex..., in: t)) {
@@ -134,6 +136,32 @@ enum JoinRules {
               let inner = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "url" })?.value
         else { return url }
         return URL(string: inner) ?? url
+    }
+
+    /// The Zoom and Teams apps only go straight into a meeting when the link uses their own
+    /// scheme (zoommtg:, msteams:), which is what the web page does after you click "Open app".
+    /// Returns that form of the link for those apps, or nil when the plain link should be used.
+    static func appLink(_ url: URL, appBundleID: String) -> URL? {
+        guard let host = url.host?.lowercased(),
+              var c = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
+        switch appBundleID {
+        case "us.zoom.xos":
+            // https://acme.zoom.us/j/123?pwd=abc  →  zoommtg://acme.zoom.us/join?action=join&confno=123&pwd=abc
+            let parts = url.path.split(separator: "/")
+            guard host == "zoom.us" || host.hasSuffix(".zoom.us") || host == "zoomgov.com" || host.hasSuffix(".zoomgov.com"),
+                  parts.count >= 2, parts[0] == "j", !parts[1].isEmpty, parts[1].allSatisfy(\.isNumber) else { return nil }
+            let kept = (c.queryItems ?? []).filter { $0.name != "action" && $0.name != "confno" }
+            c.scheme = "zoommtg"
+            c.path = "/join"
+            c.queryItems = [URLQueryItem(name: "action", value: "join"), URLQueryItem(name: "confno", value: String(parts[1]))] + kept
+            return c.url
+        case "com.microsoft.teams2", "com.microsoft.teams":
+            guard host == "teams.microsoft.com" else { return nil }
+            c.scheme = "msteams"
+            return c.url
+        default:
+            return nil
+        }
     }
 
     /// True if the rule's calendar and client conditions fit the event (the meeting app is checked separately).
@@ -160,5 +188,20 @@ enum JoinRules {
             }
         }
         return JoinPlan(link: first.url, provider: first.provider, rule: nil)
+    }
+}
+
+/// Chooses which meeting the menu shows.
+enum MeetingPicker {
+    /// One that starts in the next 15 minutes if there is one (you're about to join it); otherwise the
+    /// one going on now (the latest to start, so an all-day "focus" block doesn't hide a real meeting);
+    /// otherwise the next to start within 12 hours.
+    static func forMenu<T>(_ items: [T], now: Date, start: (T) -> Date, end: (T) -> Date) -> T? {
+        let live = items.filter { end($0) > now }
+        let next = live.filter { start($0) > now }.min { start($0) < start($1) }
+        if let next, start(next).timeIntervalSince(now) <= 15 * 60 { return next }
+        if let current = live.filter({ start($0) <= now }).max(by: { start($0) < start($1) }) { return current }
+        if let next, start(next).timeIntervalSince(now) <= 12 * 3600 { return next }
+        return nil
     }
 }

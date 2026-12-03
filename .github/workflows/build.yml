@@ -1,4 +1,5 @@
-# Compiles RestStop on a Mac and runs the logic checks, so a change can be checked without a local build.
+# Builds RestStop on a Mac, runs the logic checks, then starts every screen once to make sure
+# nothing crashes. Pictures of each screen are saved with the run (Artifacts › screens).
 name: Build
 on:
   push:
@@ -12,11 +13,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: xcrun swiftc --version
-      - name: Compile (Apple silicon and Intel)
-        run: |
-          mkdir -p build/obj
-          for arch in arm64 x86_64; do
-            swiftc -O -swift-version 5 -target "$arch-apple-macos14.2" Sources/*.swift -o "build/obj/RestStop-$arch"
-          done
       - name: Logic checks
         run: ./test.sh
+      - name: Build the app (Apple silicon and Intel)
+        run: ./build.sh
+      - name: Launch check (start every screen once)
+        run: ./smoke.sh
+      - name: Keep the pictures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: screens
+          path: build/screens
+          if-no-files-found: ignore

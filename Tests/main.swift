@@ -1,4 +1,4 @@
-// Checks the Join rules logic without any windows. Run: ./test.sh
+// Checks the logic that needs no windows: Join rules, saved settings, posture tips, working hours. Run: ./test.sh
 import Foundation
 
 var failures = 0
@@ -73,6 +73,46 @@ ps.postureVaried = false
 check(ps.postureMessage(3) == ps.postureText, "single-message mode uses my text")
 ps.postureVaried = true; ps.postureTips = ["", "  "]
 check(ps.postureMessage(0) == ps.postureText, "blank tip list falls back to my text")
+
+// Links for the Zoom and Teams apps
+func appLink(_ link: String, _ app: String) -> String? {
+    URL(string: link).flatMap { JoinRules.appLink($0, appBundleID: app) }?.absoluteString
+}
+check(appLink("https://acme.zoom.us/j/123456?pwd=abc.1", "us.zoom.xos") == "zoommtg://acme.zoom.us/join?action=join&confno=123456&pwd=abc.1",
+      "Zoom link becomes a Zoom app link")
+check(appLink("https://zoom.us/my/pat", "us.zoom.xos") == nil, "Zoom personal-name link is left alone")
+check(appLink("https://meet.google.com/abc", "us.zoom.xos") == nil, "the Zoom app isn't handed another service's link")
+let teamsLink = "https://teams.microsoft.com/l/meetup-join/19%3ameeting_x%40thread.v2/0?context=%7b%22Tid%22%3a%221%22%7d"
+check(appLink(teamsLink, "com.microsoft.teams2") == teamsLink.replacingOccurrences(of: "https://", with: "msteams://"),
+      "Teams link becomes a Teams app link and is otherwise untouched")
+check(appLink("https://zoom.us/j/1", "com.google.Chrome") == nil, "other apps get the plain link")
+
+// Working hours
+var h = Settings(); h.hoursEnabled = true; h.hoursStart = 9 * 60; h.hoursEnd = 18 * 60; h.hoursDays = [2, 3, 4, 5, 6]
+check(h.withinHours(weekday: 2, minute: 10 * 60), "Monday 10:00 is inside 9 to 6 on weekdays")
+check(!h.withinHours(weekday: 2, minute: 18 * 60), "6:00 pm is outside")
+check(!h.withinHours(weekday: 1, minute: 10 * 60), "Sunday is outside")
+h.hoursStart = 22 * 60; h.hoursEnd = 6 * 60; h.hoursDays = [6]   // a Friday night shift
+check(h.withinHours(weekday: 6, minute: 23 * 60), "Friday 11 pm is inside a Friday overnight shift")
+check(h.withinHours(weekday: 7, minute: 2 * 60), "Saturday 2 am still belongs to Friday's shift")
+check(!h.withinHours(weekday: 6, minute: 2 * 60), "Friday 2 am does not")
+h.hoursEnabled = false
+check(h.withinHours(weekday: 1, minute: 0), "working hours off means always")
+
+// Which meeting the menu shows
+struct Meeting { let name: String; let start: Date; let end: Date }
+let noon = Date(timeIntervalSince1970: 1_800_000_000)
+func meeting(_ name: String, _ from: Double, _ to: Double) -> Meeting {   // minutes from "now"
+    Meeting(name: name, start: noon.addingTimeInterval(from * 60), end: noon.addingTimeInterval(to * 60))
+}
+func menuPick(_ items: [Meeting]) -> String? {
+    MeetingPicker.forMenu(items, now: noon, start: { $0.start }, end: { $0.end })?.name
+}
+check(menuPick([meeting("Focus", -240, 240), meeting("Standup", -5, 25)]) == "Standup", "a meeting inside a long block is shown, not the block")
+check(menuPick([meeting("Focus", -240, 240), meeting("Client", 10, 40)]) == "Client", "a meeting starting within 15 minutes wins")
+check(menuPick([meeting("Focus", -240, 240), meeting("Later", 60, 90)]) == "Focus", "otherwise the one going on now")
+check(menuPick([meeting("Done", -90, -30), meeting("Later", 60, 90)]) == "Later", "finished meetings are skipped")
+check(menuPick([meeting("Tomorrow", 13 * 60, 14 * 60)]) == nil, "nothing in the next 12 hours shows nothing")
 
 print(failures == 0 ? "All logic checks passed" : "\(failures) check(s) failed")
 exit(failures == 0 ? 0 : 1)

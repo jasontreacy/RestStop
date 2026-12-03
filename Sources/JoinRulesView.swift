@@ -44,10 +44,15 @@ struct JoinRulesTab: View {
 
             Section {
                 if !calendar.eventsAuthorized {
-                    Text("Turn on meeting alerts and allow calendar access to check your rules against real meetings.")
-                        .foregroundStyle(.secondary)
+                    HStack {
+                        Text("Allow calendar access to check your rules against your real meetings.")
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Button("Allow…") { calendar.requestOrOpenSettings() }
+                    }
                 } else {
-                    let upcoming: [(EKEvent, JoinPlan)] = Array(calendar.events.filter { $0.endDate > Date() }
+                    let upcoming: [(EKEvent, JoinPlan)] = Array(calendar.events
+                        .filter { $0.endDate > Date() && !store.s.alertExcludedCalendars.contains($0.calendar?.calendarIdentifier ?? "") }
                         .compactMap { e in AlertManager.plan(for: e, store.s).map { (e, $0) } }
                         .prefix(8))
                     if upcoming.isEmpty {
@@ -71,9 +76,7 @@ struct JoinRulesTab: View {
                 ForEach($store.s.meetingProviders) { $p in
                     HStack {
                         TextField("Name", text: $p.name).frame(width: 150)
-                        TextField("Web addresses, comma separated", text: Binding(
-                            get: { p.domains.joined(separator: ", ") },
-                            set: { p.domains = $0.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) } }))
+                        ListField(prompt: "Web addresses, comma separated", items: $p.domains)
                         Button { store.s.meetingProviders.removeAll { $0.id == p.id } } label: { Image(systemName: "minus.circle") }
                             .buttonStyle(.borderless).help("Stop recognizing this service")
                     }
@@ -88,6 +91,8 @@ struct JoinRulesTab: View {
             }
         }
         .formStyle(.grouped)
+        .onAppear { refreshCalendar() }
+        .onChange(of: calendar.eventsAuthorized) { _, _ in refreshCalendar() }
         .sheet(item: $editing) { rule in
             JoinRuleEditor(rule: rule, providers: store.s.meetingProviders, onCancel: { editing = nil }) { saved in
                 if let j = index(of: saved.id) { store.s.joinRules[j] = saved } else { store.s.joinRules.append(saved) }
@@ -97,6 +102,11 @@ struct JoinRulesTab: View {
     }
 
     private func index(of id: String) -> Int? { store.s.joinRules.firstIndex { $0.id == id } }
+
+    /// Loads meetings for the check above even when meeting alerts are off.
+    private func refreshCalendar() {
+        calendar.refreshIfNeeded(wantReminders: store.s.alertsEnabled && store.s.alertReminders, force: true)
+    }
 
     private func move(_ id: String, by step: Int) {
         guard let i = index(of: id) else { return }
@@ -117,6 +127,30 @@ struct JoinRulesTab: View {
         }
         let when = parts.isEmpty ? "Any meeting" : parts.joined(separator: " · ")
         return "\(when) → \(RuleText.target(r))"
+    }
+}
+
+/// A text box for a comma-separated list. It keeps exactly what you type while you type it; a plain
+/// binding would tidy the text on every keystroke and swallow the comma you just typed.
+struct ListField: View {
+    let prompt: String
+    @Binding var items: [String]
+    @State private var text = ""
+
+    private static func parse(_ text: String) -> [String] {
+        text.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+    }
+
+    var body: some View {
+        TextField(prompt, text: $text)
+            .onAppear { text = items.joined(separator: ", ") }
+            .onChange(of: text) { _, new in
+                let parsed = Self.parse(new)
+                if parsed != items { items = parsed }
+            }
+            .onChange(of: items) { _, new in
+                if Self.parse(text) != new { text = new.joined(separator: ", ") }   // changed elsewhere, e.g. Reset
+            }
     }
 }
 

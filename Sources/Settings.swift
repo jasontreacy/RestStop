@@ -105,6 +105,19 @@ struct Settings: Codable, Equatable {
         return tips[((n % tips.count) + tips.count) % tips.count]
     }
 
+    /// True if breaks should run at this moment under the working-hours setting.
+    /// `weekday` is 1 for Sunday; `minute` is minutes since midnight.
+    func withinHours(weekday: Int, minute: Int) -> Bool {
+        guard hoursEnabled else { return true }
+        if hoursStart <= hoursEnd {
+            return hoursDays.contains(weekday) && minute >= hoursStart && minute < hoursEnd
+        }
+        // Overnight hours (say 22:00 to 06:00): the early-morning part belongs to the day before.
+        if minute >= hoursStart { return hoursDays.contains(weekday) }
+        if minute < hoursEnd { return hoursDays.contains(weekday == 1 ? 7 : weekday - 1) }
+        return false
+    }
+
     /// Decodes saved settings, filling in defaults for anything missing (e.g. after an update).
     static func decode(_ data: Data) -> Settings? {
         guard let defData = try? JSONEncoder().encode(Settings()),

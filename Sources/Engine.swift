@@ -24,6 +24,8 @@ final class BreakEngine: ObservableObject {
     private var postureLeft: TimeInterval = 0
     private var postureCount = Int.random(in: 0..<100)   // start somewhere different each launch
     private var timer: Timer?
+    private var sleepStart: Date?
+    private var napGuard: NSObjectProtocol?
     var locked = false
 
     // Hooks the app fills in.
@@ -44,6 +46,19 @@ final class BreakEngine: ObservableObject {
 
     func start() {
         lastTick = Date()
+        // Without this, macOS can "nap" a menu bar app and stall its timer while you work.
+        napGuard = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep,
+                                                         reason: "Counting down to the next break")
+        let nc = NSWorkspace.shared.notificationCenter
+        nc.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.sleepStart = Date()
+        }
+        nc.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            guard let self, let since = self.sleepStart else { return }
+            self.sleepStart = nil
+            self.lastTick = Date()
+            if self.lastTick.timeIntervalSince(since) > 30 { self.restedWhileAway() }
+        }
         let t = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in self?.tick() }
         RunLoop.main.add(t, forMode: .common)
         timer = t
@@ -60,9 +75,7 @@ final class BreakEngine: ObservableObject {
     private func withinHours() -> Bool {
         guard s.hoursEnabled else { return true }
         let c = Calendar.current.dateComponents([.weekday, .hour, .minute], from: Date())
-        let m = (c.hour ?? 0) * 60 + (c.minute ?? 0)
-        guard s.hoursDays.contains(c.weekday ?? 0) else { return false }
-        return s.hoursStart <= s.hoursEnd ? (m >= s.hoursStart && m < s.hoursEnd) : (m >= s.hoursStart || m < s.hoursEnd)
+        return s.withinHours(weekday: c.weekday ?? 1, minute: (c.hour ?? 0) * 60 + (c.minute ?? 0))
     }
 
     private func dismissWarning() {
@@ -80,13 +93,22 @@ final class BreakEngine: ObservableObject {
         if phase != p { resetWork(); phase = p }
     }
 
+    /// The Mac slept (or RestStop was frozen) long enough to count as a rest.
+    private func restedWhileAway() {
+        if phase == .onBreak { finishBreak() }
+        resetWork()
+    }
+
     private func tick() {
         let now = Date()
         var dt = now.timeIntervalSince(lastTick)
         lastTick = now
-        if dt > 30 {   // the Mac was asleep
-            if phase == .onBreak { finishBreak() }
-            resetWork()
+        if dt < 0 { dt = 0 }   // the clock was set back
+        // A gap after the Mac went to sleep, or a very long one, was time away from the screen.
+        // A shorter gap is only a late timer: that time still counts as work.
+        if dt > 120 || (sleepStart != nil && dt > 30) {
+            sleepStart = nil
+            restedWhileAway()
             dt = 0
         }
 
@@ -186,17 +208,31 @@ final class BreakEngine: ObservableObject {
     }
 
     func snooze(remote: Bool) {
+        var left: TimeInterval = 0
         if phase == .onBreak {
             guard s.allowSkip || remote else { return }
             finishBreak()
+        } else {
+            left = remaining   // snoozing early must never bring the next break closer
         }
         resetWork()
-        remaining = s.snoozeMinutes * 60
+        remaining = max(left, s.snoozeMinutes * 60)
         if !remote { broadcast?("snooze", 0) }
     }
 
+    /// Keeps a break from landing the moment a meeting alert is answered.
+    func holdOff(_ seconds: TimeInterval) {
+        guard phase != .onBreak, remaining < seconds else { return }
+        remaining = seconds
+        deferred = 0
+        if remaining > s.warningSeconds { dismissWarning() }
+    }
+
     func pause(seconds: Double?, remote: Bool) {
-        if phase == .onBreak { finishBreak() }
+        if phase == .onBreak {
+            guard s.allowSkip || remote else { return }   // same rule as Skip: no way round a break you can't skip
+            finishBreak()
+        }
         dismissWarning()
         pauseUntil = seconds.map { Date().addingTimeInterval($0) }
         phase = .manualPause
