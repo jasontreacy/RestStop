@@ -32,7 +32,7 @@ final class SettingsNav: ObservableObject {
 
 struct SettingsView: View {
     @ObservedObject var store: SettingsStore
-    @ObservedObject var engine: BreakEngine
+    let engine: BreakEngine
     @ObservedObject var sync: SyncService
     @ObservedObject var nav: SettingsNav
     @ObservedObject var calendar = CalendarService.shared

@@ -23,6 +23,8 @@ Written from scratch in Swift. No account, no subscription, nothing sent off you
 - **Pairing**: up to 3 other Macs on the same network share settings and take breaks together.
   Pair with a 6-digit code.
 - **Look**: see-through glass or solid colour, five tints, hand-drawn characters.
+- **A one-minute tour** the first time you open it, with the real switches on each page. Take it
+  again any time from Settings › General.
 
 ## Install
 
@@ -57,6 +59,7 @@ That builds the app, puts it in Applications and opens it.
 
 - A pair of eyes appears in the menu bar. Click them for the menu and Settings. If your menu bar is
   full and you can't see them, open RestStop again from Applications: that always brings up Settings.
+- The first time it opens, RestStop offers a short tour. Skip it if you like; nothing depends on it.
 - Meeting alerts, calendar pausing, blink and posture reminders, pairing and opening at login are
   all off until you turn them on in Settings.
 - macOS asks for **Calendar** (and **Reminders**) access when you turn on meeting alerts, and for
@@ -85,19 +88,30 @@ That builds the app, puts it in Applications and opens it.
 | `Sources/Sync.swift` | Pairing and syncing between Macs |
 | `Sources/Hotkeys.swift` | Global keyboard shortcuts |
 | `Sources/SettingsView.swift` | The Settings window |
+| `Sources/Tour.swift` | The first-launch tour |
 | `Sources/Settings.swift` | Every setting and its default |
 | `Sources/App.swift` | Menu bar item and start-up |
 | `build.sh` | Builds `build/RestStop.app` |
 | `install.sh` | Builds, then installs into Applications |
 | `test.sh` | Runs the logic checks in `Tests/` (no windows needed) |
+| `smoke.sh` | Starts every screen once and saves a picture of each (used by the build check on GitHub) |
 
 ## Developer checks
 
-    ./test.sh                                                                       # Join rules and settings checks
+    ./test.sh                                                                       # Join rules, settings and working-hours checks
     ./build.sh
     build/RestStop.app/Contents/MacOS/RestStop --render-sheet docs/characters.png   # picture of every character
     open -n build/RestStop.app --args --demo-break                                  # show a break straight away
     open -n build/RestStop.app --args --demo-alert                                  # show a test meeting alert
+    open -n build/RestStop.app --args --demo-settings join                          # open Settings on one tab
+    open -n build/RestStop.app --args --demo-tour                                   # show the tour
+
+Quit RestStop first: a second copy closes itself straight away. Other switches are `--demo-join-alert`,
+`--demo-warning`, `--demo-reminder` and `--demo-menu`.
+
+Every push to a branch is also built on GitHub (`.github/workflows/build.yml`): it runs the logic
+checks, builds the app, then starts every screen once with `smoke.sh` and keeps a picture of each
+under the run's Artifacts.
 
 ## Licence
 

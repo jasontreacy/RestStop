@@ -7,7 +7,7 @@ struct TourView: View {
     static let pageCount = 5
 
     @ObservedObject var store: SettingsStore
-    @ObservedObject var engine: BreakEngine
+    let engine: BreakEngine
     @ObservedObject var calendar = CalendarService.shared
     let alerts: AlertManager
     let openSettings: (String) -> Void
