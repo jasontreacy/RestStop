@@ -33,8 +33,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let breakOverlay = OverlayController(level: .screenSaver)
     let warning = WarningPanel()
     let toast = ReminderToast()
+    let nav = SettingsNav()
     var statusItem: NSStatusItem!
     var settingsWindow: NSWindow?
+    var tourWindow: NSWindow?
+    var registeredHotkeys: [String: Hotkey]?
     var bag = Set<AnyCancellable>()
     var pushWork: DispatchWorkItem?
     var shownMood: MenuIcon.Mood?
@@ -60,6 +63,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             toast.show(symbol: symbol, text: text, seconds: store.s.reminderSeconds, sound: store.s.reminderSound)
         }
         engine.alertShowing = { [unowned self] in alerts.current != nil }
+        alerts.onClose = { [unowned self] joined in
+            // Don't drop a break on someone who has just answered a meeting alert.
+            let wait = store.s.cooldownSeconds
+            engine.holdOff(joined ? max(wait, 60) : min(wait, 15))
+        }
         engine.broadcast = { [unowned self] name, value in if store.s.syncTimers { sync.sendEvent(name, value) } }
 
         sync.settingsProvider = { [unowned self] in (store.encoded, store.modifiedAt) }
@@ -99,15 +107,48 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         sync.start()
         updateStatus()
 
-        let args = CommandLine.arguments
-        if args.contains("--demo-break") {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.engine.startBreak(long: false, remote: true) }
-        } else if args.contains("--demo-alert") {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.alerts.showTest() }
-        } else if args.contains("--demo-settings") || !UserDefaults.standard.bool(forKey: "launchedBefore") {
-            UserDefaults.standard.set(true, forKey: "launchedBefore")
-            openSettings()
+        if !runDemo(CommandLine.arguments), !UserDefaults.standard.bool(forKey: "tourOffered") {
+            // First launch (or first launch since the tour was added): offer the tour once.
+            UserDefaults.standard.set(true, forKey: "tourOffered")
+            openTour()
         }
+    }
+
+    /// Developer switches that show one piece of RestStop straight away, e.g. `--demo-settings join`.
+    /// The build check on GitHub uses them to take a picture of every screen. Returns true if one was given.
+    private func runDemo(_ args: [String]) -> Bool {
+        /// The word after a switch, if there is one: the tab in "--demo-settings join".
+        func value(after flag: String) -> String? {
+            guard let i = args.firstIndex(of: flag), args.count > i + 1, !args[i + 1].hasPrefix("--") else { return nil }
+            return args[i + 1]
+        }
+        func soon(_ work: @escaping () -> Void) { DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: work) }
+
+        if args.contains("--demo-break") {
+            soon { self.engine.startBreak(long: false, remote: true) }
+        } else if args.contains("--demo-alert") {
+            soon { self.alerts.showTest() }
+        } else if args.contains("--demo-join-alert") {
+            soon {
+                guard let link = URL(string: "https://zoom.us/j/123456789") else { return }
+                self.alerts.showTest(join: JoinPlan(link: link, provider: MeetingProvider.defaults[0], rule: nil))
+            }
+        } else if args.contains("--demo-warning") {
+            soon { self.warning.show(engine: self.engine, store: self.store) }
+        } else if args.contains("--demo-reminder") {
+            soon { self.engine.showReminder?("figure.stand", self.engine.nextPostureTip()) }
+        } else if args.contains("--demo-menu") {
+            soon { self.statusItem.button?.performClick(nil) }
+        } else if args.contains("--demo-tour") {
+            openTour(page: value(after: "--demo-tour").flatMap { Int($0) } ?? 0)
+        } else if args.contains("--demo-rule") {
+            showSettings(tab: "join")   // JoinRulesTab sees the same switch and opens its rule sheet
+        } else if args.contains("--demo-settings") {
+            showSettings(tab: value(after: "--demo-settings"))
+        } else {
+            return false
+        }
+        return true
     }
 
     /// Opening RestStop again while it's running shows Settings. Handy if the menu bar icon is hidden.
@@ -117,6 +158,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func registerHotkeys() {
+        guard registeredHotkeys != store.s.hotkeys else { return }   // settings change often; shortcuts rarely
+        registeredHotkeys = store.s.hotkeys
         let actions: [String: () -> Void] = [
             "breakNow": { [unowned self] in engine.startBreak(long: false, remote: false) },
             "longBreakNow": { [unowned self] in engine.startBreak(long: true, remote: false) },
@@ -151,46 +194,109 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         button.toolTip = engine.statusLine
     }
 
+    var menuJoinPlan: JoinPlan?
+
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
-        func add(_ title: String, _ action: Selector?, key: String = "", tag: Int = 0) -> NSMenuItem {
+        @discardableResult
+        func add(_ title: String, _ action: Selector?, icon: String? = nil, key: String = "", tag: Int = 0, on: Bool? = nil) -> NSMenuItem {
             let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
             item.target = self
             item.tag = tag
+            if let icon { item.image = NSImage(systemSymbolName: icon, accessibilityDescription: nil) }
+            if let on { item.state = on ? .on : .off }
             menu.addItem(item)
             return item
         }
-        _ = add(engine.statusLine, nil)
-        if store.s.alertsEnabled, store.s.showNextEventInMenu,
-           let e = CalendarService.shared.nextEvent(excluding: store.s.alertExcludedCalendars) {
-            let day = Calendar.current.isDateInToday(e.startDate) ? "" : "tomorrow "
-            _ = add("Next: \(e.title ?? "Event") at \(day)\(e.startDate.formatted(date: .omitted, time: .shortened))", nil)
-        }
+        func header(_ title: String) { menu.addItem(.sectionHeader(title: title)) }
+        let s = store.s
+
+        // Status: what RestStop is doing right now.
+        let status = NSMenuItem(title: engine.statusLine, action: nil, keyEquivalent: "")
+        status.attributedTitle = NSAttributedString(string: engine.statusLine, attributes: [
+            .font: NSFont.menuFont(ofSize: NSFont.systemFontSize + 1).withWeight(.semibold)])
+        status.image = NSImage(systemSymbolName: statusSymbol, accessibilityDescription: nil)
+        menu.addItem(status)
+
+        // Breaks
         menu.addItem(.separator())
+        header("Breaks")
         if engine.phase == .onBreak {
-            _ = add("End Break", #selector(skipBreak))
+            add("End Break", #selector(skipBreak), icon: "xmark.circle")
         } else {
-            _ = add("Take a Break Now", #selector(breakNow))
-            _ = add("Take a Long Break", #selector(longBreakNow))
-            _ = add("Skip the Next Break", #selector(skipBreak))
+            add("Take a Break Now", #selector(breakNow), icon: "eye")
+            add("Take a Long Break", #selector(longBreakNow), icon: "figure.walk")
+            add("Skip the Next Break", #selector(skipBreak), icon: "forward")
         }
-        menu.addItem(.separator())
         if engine.phase == .manualPause {
-            _ = add("Resume Breaks", #selector(resumeBreaks))
+            add("Resume Breaks", #selector(resumeBreaks), icon: "play")
         } else {
             let sub = NSMenu()
-            for (title, minutes) in [("For 30 minutes", 30), ("For 1 hour", 60), ("For 2 hours", 120), ("Until I resume", 0)] {
+            for (title, minutes) in [("For 30 Minutes", 30), ("For 1 Hour", 60), ("For 2 Hours", 120), ("Until I Resume", 0)] {
                 let item = NSMenuItem(title: title, action: #selector(pauseBreaks(_:)), keyEquivalent: "")
                 item.target = self
                 item.tag = minutes
                 sub.addItem(item)
             }
-            add("Pause Breaks", nil).submenu = sub
+            add("Pause Breaks", nil, icon: "pause").submenu = sub
         }
+
+        // Meetings: the one you're in or about to be in, and Join if it has a link (opened by the user's Join rules).
+        menuJoinPlan = nil
+        if s.alertsEnabled {
+            menu.addItem(.separator())
+            header("Meetings")
+            let now = Date()
+            let cal = CalendarService.shared
+            let shown = cal.events.filter { !s.alertExcludedCalendars.contains($0.calendar?.calendarIdentifier ?? "") }
+            if !cal.eventsAuthorized {
+                add("Allow Calendar Access…", #selector(allowCalendar), icon: "exclamationmark.triangle")
+            } else if let e = MeetingPicker.forMenu(shown, now: now, start: { $0.startDate }, end: { $0.endDate }) {
+                let day = Calendar.current.isDateInToday(e.startDate) ? "" : "Tomorrow "
+                let when = e.startDate <= now ? "Now" : "\(day)\(e.startDate.formatted(date: .omitted, time: .shortened))"
+                if s.showNextEventInMenu { add("\(when): \(e.title ?? "Event")", nil, icon: "calendar") }
+                if let plan = AlertManager.plan(for: e, s) {
+                    menuJoinPlan = plan
+                    add("Join \(plan.provider.name) Meeting", #selector(joinNext), icon: "video", key: "j").toolTip = JoinLauncher.describe(plan)
+                } else if !s.showNextEventInMenu {
+                    add("No meeting link to join", nil, icon: "calendar")
+                }
+            } else {
+                add("No more meetings today", nil, icon: "calendar")
+            }
+        }
+
+        // Quick switches for the things people turn on and off most.
         menu.addItem(.separator())
-        _ = add("Settings…", #selector(openSettings), key: ",")
-        _ = add("Quit RestStop", #selector(quit), key: "q")
+        header("Reminders")
+        add("Meeting Alerts", #selector(toggleAlerts), on: s.alertsEnabled)
+        add("Blink Reminders", #selector(toggleBlink), on: s.blinkEnabled)
+        add("Posture Tips", #selector(togglePosture), on: s.postureEnabled)
+
+        menu.addItem(.separator())
+        add("Settings…", #selector(openSettings), icon: "gearshape", key: ",")
+        add("Quit RestStop", #selector(quit), icon: "power", key: "q")
     }
+
+    private var statusSymbol: String {
+        switch engine.phase {
+        case .working: return "timer"
+        case .onBreak: return "cup.and.saucer"
+        case .manualPause: return "pause.circle"
+        case .smartPause: return "video.circle"
+        case .away: return "moon"
+        case .offHours: return "clock"
+        }
+    }
+
+    @objc func joinNext() { if let plan = menuJoinPlan { JoinLauncher.open(plan) } }
+    @objc func allowCalendar() { CalendarService.shared.requestOrOpenSettings() }
+    @objc func toggleAlerts() {
+        store.s.alertsEnabled.toggle()
+        if store.s.alertsEnabled && !CalendarService.shared.eventsAuthorized { CalendarService.shared.requestEvents() }
+    }
+    @objc func toggleBlink() { store.s.blinkEnabled.toggle() }
+    @objc func togglePosture() { store.s.postureEnabled.toggle() }
 
     @objc func breakNow() { engine.startBreak(long: false, remote: false) }
     @objc func longBreakNow() { engine.startBreak(long: true, remote: false) }
@@ -201,9 +307,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
     @objc func quit() { NSApp.terminate(nil) }
 
-    @objc func openSettings() {
+    @objc func openSettings() { showSettings(tab: nil) }
+
+    /// Shows Settings, on a particular tab if one is named (see SettingsNav.tabs).
+    func showSettings(tab: String?) {
+        if let tab, SettingsNav.tabs.contains(tab) { nav.tab = tab }
         if settingsWindow == nil {
-            let host = NSHostingController(rootView: SettingsView(store: store, engine: engine, sync: sync, alerts: alerts))
+            let host = NSHostingController(rootView: SettingsView(store: store, engine: engine, sync: sync, nav: nav, alerts: alerts,
+                                                                  showTour: { [unowned self] in openTour() }))
             let w = NSWindow(contentViewController: host)
             w.title = "RestStop Settings"
             w.styleMask = [.titled, .closable, .miniaturizable]
@@ -212,12 +323,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             settingsWindow = w
         }
         if let w = settingsWindow, !w.isVisible, let f = activeScreen()?.visibleFrame {
-            w.setContentSize(NSSize(width: 640, height: 600))
+            w.setContentSize(NSSize(width: 720, height: 600))
             w.setFrameOrigin(NSPoint(x: f.midX - w.frame.width / 2, y: f.midY - w.frame.height / 2))
         }
         NSApp.activate(ignoringOtherApps: true)
         settingsWindow?.makeKeyAndOrderFront(nil)
         settingsWindow?.orderFrontRegardless()
+    }
+
+    /// Shows the tour from its first page (or a given one), in front of everything else.
+    func openTour(page: Int = 0) {
+        tourWindow?.close()
+        let view = TourView(store: store, engine: engine, alerts: alerts,
+                            openSettings: { [unowned self] tab in showSettings(tab: tab) },
+                            close: { [unowned self] in tourWindow?.close() },
+                            page: min(max(page, 0), TourView.pageCount - 1))
+        let w = NSWindow(contentViewController: NSHostingController(rootView: view))
+        w.title = "Welcome to RestStop"
+        w.styleMask = [.titled, .closable]
+        w.isReleasedWhenClosed = false
+        w.setContentSize(TourView.size)   // the window has no size until it is told one, and centring needs it
+        if let f = activeScreen()?.visibleFrame {
+            w.setFrameOrigin(NSPoint(x: f.midX - w.frame.width / 2, y: f.midY - w.frame.height / 2))
+        } else {
+            w.center()
+        }
+        tourWindow = w
+        NSApp.activate(ignoringOtherApps: true)
+        w.makeKeyAndOrderFront(nil)
+        w.orderFrontRegardless()
     }
 }
 
@@ -250,5 +384,12 @@ enum SyncSelfTest {
             if now != last { last = now; print("[\(profile)] \(now)") }
         }
         RunLoop.main.run(until: Date().addingTimeInterval(13))
+    }
+}
+
+extension NSFont {
+    func withWeight(_ w: NSFont.Weight) -> NSFont {
+        let d = fontDescriptor.addingAttributes([.traits: [NSFontDescriptor.TraitKey.weight: w]])
+        return NSFont(descriptor: d, size: pointSize) ?? self
     }
 }
