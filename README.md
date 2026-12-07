@@ -44,6 +44,10 @@ If you're comfortable in Terminal, this one line does the same as step 3:
 
     xattr -dr com.apple.quarantine /Applications/RestStop.app
 
+That link is the latest finished version. Test builds of the next one are on the
+[Releases page](https://github.com/jasontreacy/RestStop/releases), marked "Pre-release", and
+[CHANGELOG.md](CHANGELOG.md) says what is in each.
+
 ### Option 2: build it yourself
 
 This skips the warning above, because your Mac trusts apps it built itself. It needs Xcode, or
@@ -110,8 +114,12 @@ Quit RestStop first: a second copy closes itself straight away. Other switches a
 `--demo-warning`, `--demo-reminder` and `--demo-menu`.
 
 Every push to a branch is also built on GitHub (`.github/workflows/build.yml`): it runs the logic
-checks, builds the app, then starts every screen once with `smoke.sh` and keeps a picture of each
-under the run's Artifacts.
+checks, builds the app, then starts every screen once with `smoke.sh`. The run's Artifacts hold the
+built app and a picture of each screen.
+
+To publish a build, push a tag: `git tag v1.1.0-alpha.1 && git push origin v1.1.0-alpha.1`. The same
+checks run, then the app goes on the Releases page with that version's part of `CHANGELOG.md` as its
+notes. A tag with a dash in it is marked as a pre-release.
 
 ## Licence
 
